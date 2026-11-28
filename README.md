@@ -18,4 +18,4 @@ Node.js 22.13 以上で `npm ci` を実行します。
 
 ## GitHub Pages
 
-GitHub Pages の公開元は `main` の `/docs` です。ゲームを変更したら `npm run build` を実行し、生成された `docs/` をソースの変更と一緒にコミットします。変更が `main` に取り込まれると、GitHub Pages が公開内容を更新します。
+GitHub Pages の公開元は GitHub Actions です。`main` が更新されると、ゲームルールのテストと型検査を実行し、Vite が生成した `dist/` を GitHub Pages に公開します。ローカル確認では `npm run preview` を起動し、表示される `/sugoroku-night/` を開きます。
