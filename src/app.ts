@@ -1,24 +1,31 @@
-import { GOAL, cards, startGame, activePlayer, throwDice, advance, pickTarget, predict, passTurn, restartGame } from './game.mjs';
+import { GOAL, cards, isGame, startGame, activePlayer, throwDice, advance, pickTarget, predict, passTurn, restartGame } from './game.ts';
+import type { Game, Player, PlayerSetup } from './game.ts';
+import './table.css';
 
-const app = document.querySelector('#app');
-const soundButton = document.querySelector('#sound');
+const appElement = document.querySelector<HTMLElement>('#app');
+const soundButton = document.querySelector<HTMLButtonElement>('#sound');
+if (!appElement || !soundButton) throw new Error('Game controls are missing.');
+const app = appElement;
 const sound = new Audio('./assets/dice_hit.mp3');
 sound.volume = 0.65;
 const storageKey = 'sugoroku-night-round-v1';
 let game = restore();
 let muted = false;
-let rollingDice = null;
-let setup = game?.players ?? [{ name: '', piece: 1 }, { name: '', piece: 2 }];
+let rollingDice: number[] | null = null;
+let setup: PlayerSetup[] = game?.players ?? [{ name: '', piece: 1 }, { name: '', piece: 2 }];
 
-function restore() {
+function restore(): Game | null {
   try {
-    return JSON.parse(sessionStorage.getItem(storageKey));
+    const stored = sessionStorage.getItem(storageKey);
+    if (!stored) return null;
+    const data: unknown = JSON.parse(stored);
+    return isGame(data) ? data : null;
   } catch {
     return null;
   }
 }
 
-function save(next) {
+function save(next: Game | null) {
   game = next;
   try {
     sessionStorage.setItem(storageKey, JSON.stringify(next));
@@ -28,23 +35,23 @@ function save(next) {
   render();
 }
 
-function safe(value) {
-  return String(value).replace(/[&<>"']/g, character => ({
+function safe(value: string) {
+  return value.replace(/[&<>"']/g, character => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  })[character]);
+  })[character] ?? character);
 }
 
-function piece(number, extra = '') {
+function piece(number: number, extra = '') {
   return `<img class="piece ${extra}" src="./assets/piece${number}.webp" alt="" width="64" height="64">`;
 }
 
-function dice(value) {
+function dice(value: number) {
   const positions = [[], [5], [1, 9], [1, 5, 9], [1, 3, 7, 9], [1, 3, 5, 7, 9], [1, 3, 4, 6, 7, 9]];
   return `<span class="die" aria-label="${value}">${Array.from({ length: 9 }, (_, i) =>
     `<i class="${positions[value].includes(i + 1) ? 'pip' : ''}"></i>`).join('')}</span>`;
 }
 
-function bowl(values, extra = '') {
+function bowl(values: number[], extra = '') {
   return `<div class="bowl ${extra}" aria-hidden="true"><div class="dice">${values.map(dice).join('')}</div></div>`;
 }
 
@@ -76,7 +83,7 @@ function renderSetup() {
     </div>`;
 }
 
-function board() {
+function board(game: Game) {
   const current = activePlayer(game);
   return `<section class="board-panel" aria-label="盤面">
     <div class="board-head"><h2>盤面</h2><span>ゴールまで <strong>${GOAL - current.position}</strong> マス</span></div>
@@ -96,7 +103,7 @@ function board() {
   </section>`;
 }
 
-function eventPanel() {
+function eventPanel(game: Extract<Game, { phase: 'card' }>) {
   const { card, target, prediction } = game.event;
   const player = activePlayer(game);
   const following = game.players[(game.turn + 1) % game.players.length];
@@ -104,7 +111,7 @@ function eventPanel() {
   const next = `<button type="button" class="primary" data-action="pass">${safe(following.name)}に渡す</button>`;
   let instruction = '';
   let controls = next;
-  let focus = null;
+  let focus: Player | null = null;
   switch (card) {
     case 'self': focus = player; instruction = '一口飲んで、次の人へ。'; break;
     case 'double': focus = player; instruction = '今回は二口。飲んだら次の人へ。'; break;
@@ -142,7 +149,7 @@ function eventPanel() {
   </div>`;
 }
 
-function renderTable() {
+function renderTable(game: Game) {
   const player = activePlayer(game);
   const values = rollingDice ?? (player.dice === 2 ? [3, 5] : [5]);
   let action;
@@ -157,7 +164,7 @@ function renderTable() {
       <button type="button" class="quiet skip" data-action="setup">メンバーを変更</button>
     </div>`;
   } else if (game.phase === 'card') {
-    action = eventPanel();
+    action = eventPanel(game);
   } else {
     action = `<div class="roll">
       <div class="turn">${piece(player.piece)}<h1>${safe(player.name)}の番</h1></div>
@@ -165,16 +172,16 @@ function renderTable() {
       <button type="button" class="primary" data-action="roll" ${rollingDice ? 'disabled' : ''}>${rollingDice ? '転がっています…' : 'サイコロを振る'}</button>
     </div>`;
   }
-  app.innerHTML = `<div class="table"><section class="action-panel">${action}</section>${board()}</div>`;
+  app.innerHTML = `<div class="table"><section class="action-panel">${action}</section>${board(game)}</div>`;
 }
 
 function render() {
-  if (game) renderTable();
+  if (game) renderTable(game);
   else renderSetup();
 }
 
 function focusControl() {
-  app.querySelector('.action-panel button:not(:disabled)')?.focus({ preventScroll: true });
+  app.querySelector<HTMLButtonElement>('.action-panel button:not(:disabled)')?.focus({ preventScroll: true });
 }
 
 function playSound() {
@@ -198,19 +205,22 @@ app.addEventListener('input', event => {
 });
 
 app.addEventListener('click', event => {
+  if (!(event.target instanceof Element)) return;
   const button = event.target.closest('button');
   if (!button || button.disabled) return;
   const { count, piece: pieceIndex, action, target, parity } = button.dataset;
   if (count) {
     setup = Array.from({ length: Number(count) }, (_, index) => setup[index] ?? { name: '', piece: 0 });
-    const used = new Set(setup.map(player => player.piece));
+    const used = new Set(setup.filter(player => player.piece !== 0).map(player => player.piece));
     for (const player of setup) {
       if (player.piece) continue;
-      player.piece = Array.from({ length: 10 }, (_, i) => i + 1).find(candidate => !used.has(candidate));
+      let available = 1;
+      while (used.has(available)) available++;
+      player.piece = available;
       used.add(player.piece);
     }
     render();
-    app.querySelector(`[data-count="${count}"]`)?.focus();
+    app.querySelector<HTMLButtonElement>(`[data-count="${count}"]`)?.focus();
     return;
   }
   if (pieceIndex !== undefined) {
@@ -222,14 +232,14 @@ app.addEventListener('click', event => {
     } while (taken.has(candidate));
     setup[index].piece = candidate;
     render();
-    app.querySelector(`[data-piece="${index}"]`)?.focus();
+    app.querySelector<HTMLButtonElement>(`[data-piece="${index}"]`)?.focus();
     return;
   }
   if (!game) return;
   if (target !== undefined) save(pickTarget(game, Number(target)));
-  if (parity !== undefined) {
+  if (parity === '0' || parity === '1') {
     playSound();
-    save(predict(game, Number(parity), throwDice(1)[0]));
+    save(predict(game, parity === '1' ? 1 : 0, throwDice(1)[0]));
   }
   if (action === 'pass') save(passTurn(game));
   if (action === 'rematch') save(restartGame(game));

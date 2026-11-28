@@ -1,0 +1,28 @@
+{
+  "name": "sugoroku-night",
+  "scripts": {
+    "test": "node --test",
+    "dev": "vite",
+    "check": "tsc --noEmit",
+    "build": "npm run check && vite build",
+    "preview": "vite preview"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rtanaka447/sugoroku-night.git"
+  },
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/rtanaka447/sugoroku-night/issues"
+  },
+  "homepage": "https://github.com/rtanaka447/sugoroku-night#readme",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "private": true,
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.0"
+  }
+}

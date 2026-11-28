@@ -2,6 +2,20 @@
 
 同じ卓の2〜6人で端末を回して遊ぶ、飲み会用のすごろくです。ダイスを振って進み、着地したカードに従って乾杯したり、飲む相手を指名したりします。24マス先のゴールに最初に着いた人が勝ちです。
 
-アプリ本体は `docs/` にあります。依存パッケージやビルドは不要です。ローカルで遊ぶ場合は `docs/` を静的HTTPサーバーで配信してください。ルールのテストは Node.js で `node --test` を実行します。
+## 開発
 
-GitHub Pages の公開元は `main` の `/docs` です。変更が `main` に取り込まれると、GitHub Pages が公開内容を更新します。
+Node.js 22.13 以上で `npm ci` を実行します。
+
+| コマンド | 用途 |
+| --- | --- |
+| `npm run dev` | Vite の開発サーバーを起動 |
+| `npm run check` | TypeScript の型検査 |
+| `npm test` | ゲームルールのテスト |
+| `npm run build` | 型検査と本番ビルド |
+| `npm run preview` | 本番ビルドをローカルで確認 |
+
+ゲームルールは `src/game.ts`、画面と入力処理は `src/app.ts` にあります。画像や音は `public/` にあります。
+
+## GitHub Pages
+
+GitHub Pages の公開元は `main` の `/docs` です。ゲームを変更したら `npm run build` を実行し、生成された `docs/` をソースの変更と一緒にコミットします。変更が `main` に取り込まれると、GitHub Pages が公開内容を更新します。

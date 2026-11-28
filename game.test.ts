@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GOAL, activePlayer, advance, cards, passTurn, pickTarget, predict, restartGame, startGame, throwDice } from './docs/game.mjs';
+import { GOAL, activePlayer, advance, cards, isGame, passTurn, pickTarget, predict, restartGame, startGame, throwDice } from './src/game.ts';
+import type { Card } from './src/game.ts';
 
 const players = [{ name: '同じ名前', piece: 1 }, { name: '同じ名前', piece: 2 }];
 const random = () => 0;
 
-function withCard(card, position = 1) {
+function withCard(card: Card, position = 1) {
   const round = startGame(players, random);
   round.track[position] = card;
   return round;
@@ -16,7 +17,7 @@ test('the board contains a valid card on every playable square', () => {
   assert.equal(round.track.length, GOAL + 1);
   assert.equal(round.track[0], null);
   assert.equal(round.track[GOAL], null);
-  assert.ok(round.track.slice(1, -1).every(card => Object.hasOwn(cards, card)));
+  assert.ok(round.track.slice(1, -1).every(card => card !== null && Object.hasOwn(cards, card)));
   assert.deepEqual(throwDice(2, random), [1, 1]);
   assert.deepEqual(throwDice(1, () => 0.999), [6]);
 });
@@ -27,9 +28,18 @@ test('landing and choosing a target respect player identity and lock after selec
   assert.equal(activePlayer(landed).position, 1);
   assert.equal(pickTarget(landed, 0), landed);
   const chosen = pickTarget(landed, 1);
-  assert.equal(chosen.event.target, 1);
+  assert.equal(chosen.event?.target, 1);
   assert.equal(pickTarget(chosen, 1), chosen);
   assert.equal(activePlayer(passTurn(chosen)).piece, 2);
+});
+
+test('stored rounds keep their phase and malformed data is rejected', () => {
+  const ready = withCard('choose');
+  const landed = advance(ready, [1]);
+  assert.ok(isGame(JSON.parse(JSON.stringify(ready))));
+  assert.ok(isGame(JSON.parse(JSON.stringify(landed))));
+  assert.ok(!isGame({ ...landed, event: null }));
+  assert.ok(!isGame({ ...ready, turn: -1 }));
 });
 
 test('a dice bonus is scoped to the same player and consumed on their next move', () => {
