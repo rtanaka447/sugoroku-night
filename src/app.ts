@@ -131,51 +131,60 @@ function board(game: Game) {
   </section>`;
 }
 
+function drinkAction(drinkers: readonly Player[], cups: number, everyone = false) {
+  return `<div class="drink-action">
+    <div class="drink-amount"><span aria-hidden="true">🍺</span> <strong>${cups}<small>杯${drinkers.length > 1 ? 'ずつ' : ''}</small></strong></div>
+    <div class="drink-players">${everyone
+      ? `<span class="group-pieces">${drinkers.map(drinker => piece(drinker.piece)).join('')}</span><strong>全員</strong>`
+      : drinkers.map(drinker => `<span class="drink-player">${piece(drinker.piece)}<strong>${safe(drinker.name)}</strong></span>`).join('')}
+    </div>
+  </div>`;
+}
+
 function eventPanel(game: Extract<Game, { phase: 'card' }>) {
   const { card, target, parity, prediction } = game.event;
   const player = activePlayer(game);
   const following = game.players[(game.turn + 1) % game.players.length];
   const leader = game.players[leaderIndex(game)];
-  const next = `<button type="button" class="primary" data-action="pass">${safe(following.name)}に渡す</button>`;
-  let instruction = '';
+  const next = `<button type="button" class="primary handoff" data-action="pass" aria-label="${safe(following.name)}に渡す">
+    <span aria-hidden="true">→</span> ${piece(following.piece)} ${safe(following.name)}
+  </button>`;
+  let content;
   let controls = next;
-  let focus: Player | null = null;
   switch (card) {
-    case 'self': focus = player; instruction = 'グラス0.5杯を飲んで、次の人へ。'; break;
-    case 'double': focus = player; instruction = 'グラス1杯を飲んで、次の人へ。'; break;
-    case 'next': focus = following; instruction = '二人で乾杯して、0.5杯ずつ。'; break;
-    case 'lead': focus = leader; instruction = '今の首位がグラス0.5杯。'; break;
-    case 'toast': instruction = 'グラスを上げて、みんなで0.5杯ずつ。'; break;
-    case 'boost': focus = player; instruction = '次の手番でダイスを2個振る。'; break;
+    case 'self': content = drinkAction([player], 0.5); break;
+    case 'double': content = drinkAction([player], 1); break;
+    case 'next': content = drinkAction([player, following], 0.5); break;
+    case 'lead': content = drinkAction([leader], 0.5); break;
+    case 'toast': content = drinkAction(game.players, 0.5, true); break;
+    case 'boost':
+      content = `<div class="drink-amount"><span aria-hidden="true">🎲</span> <strong>× 2</strong></div><h1>次の自分の番</h1>`;
+      break;
     case 'choose':
       if (target === null) {
-        instruction = '一緒に0.5杯ずつ飲む相手を選ぶ。';
-        controls = `<div class="choices">${game.players.map((candidate, index) => index === game.turn ? '' :
-          `<button type="button" class="secondary" data-target="${index}">${piece(candidate.piece)}${safe(candidate.name)}</button>`).join('')}</div>
-          <button type="button" class="quiet skip" data-action="pass">パスして交代</button>`;
+        content = '<h1>乾杯相手を選ぶ</h1>';
+        controls = `<div class="choices target-choices">${game.players.map((candidate, index) => index === game.turn ? '' :
+          `<button type="button" class="secondary" data-target="${index}">${piece(candidate.piece)}<span>${safe(candidate.name)}</span></button>`).join('')}</div>
+          <button type="button" class="quiet skip" data-action="pass">パス</button>`;
       } else {
-        focus = game.players[target];
-        instruction = '指名した相手と乾杯して、0.5杯ずつ。';
+        content = drinkAction([player, game.players[target]], 0.5);
       }
       break;
     case 'guess':
       if (prediction) {
-        instruction = prediction.correct ? `出目は ${prediction.die}。的中！ 2マス進む。` : `出目は ${prediction.die}。外れたので、みんなで0.5杯ずつ。`;
+        content = prediction.correct ? '<h1>的中！ +2マス</h1>' : `<h1>はずれ</h1>${drinkAction(game.players, 0.5, true)}`;
       } else if (parity !== undefined) {
         return rollPanel(`<h1>${parity === 1 ? '奇数' : '偶数'}と予想</h1>`, [5], 'roll-prediction');
       } else {
-        instruction = '卓で相談して選ぶ。当たれば2マス進む。外れたら全員で0.5杯ずつ。';
+        content = '<h1>奇数？ 偶数？</h1><div class="guess-stakes">○ +2マス　× 全員 0.5杯</div>';
         controls = `<div class="choices"><button type="button" class="secondary" data-parity="1">奇数</button><button type="button" class="secondary" data-parity="0">偶数</button></div>`;
       }
       break;
   }
   return `<div class="event" aria-live="polite">
-    ${prediction ? `<div class="prediction-die" aria-hidden="true">${dice(prediction.die)}</div>` :
+    ${prediction ? `<div class="prediction-die" role="img" aria-label="出目は${prediction.die}">${dice(prediction.die)}</div>` :
       `<div class="card-reveal" aria-hidden="true"><img src="./assets/card.webp" alt="" width="36" height="54"><span>${cards[card].icon}</span></div>`}
-    <div class="roll-summary">${safe(player.name)} · ${game.rolls.join(' ＋ ')} で ${game.event.landed} マス目へ</div>
-    <h1>${cards[card].title}</h1>
-    ${focus ? `<div class="target">${piece(focus.piece)}<strong>${safe(focus.name)}</strong></div>` : ''}
-    <p>${instruction}</p>
+    ${content}
     ${controls}
   </div>`;
 }
