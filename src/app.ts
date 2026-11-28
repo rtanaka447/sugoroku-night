@@ -1,4 +1,4 @@
-import { GOAL, cards, isGame, startGame, activePlayer, throwDice, advance, pickTarget, predict, passTurn, restartGame } from './game.ts';
+import { GOAL, cards, isGame, startGame, activePlayer, leaderIndex, throwDice, advance, pickTarget, chooseParity, predict, passTurn, restartGame, settleFinishDrinks } from './game.ts';
 import type { Game, Player, PlayerSetup } from './game.ts';
 import './table.css';
 
@@ -9,9 +9,12 @@ const app = appElement;
 const sound = new Audio('./assets/dice_hit.mp3');
 sound.volume = 0.65;
 const storageKey = 'sugoroku-night-round-v1';
+const rollDuration = 900;
+const rollResultDuration = 1000;
+const moveStepDuration = 1000 / 3;
 let game = restore();
 let muted = false;
-let rollingDice: number[] | null = null;
+let diceRoll: { values: number[]; phase: 'rolling' | 'settled' } | null = null;
 let setup: PlayerSetup[] = game?.players ?? [{ name: '', piece: 1 }, { name: '', piece: 2 }];
 
 function restore(): Game | null {
@@ -19,7 +22,8 @@ function restore(): Game | null {
     const stored = sessionStorage.getItem(storageKey);
     if (!stored) return null;
     const data: unknown = JSON.parse(stored);
-    return isGame(data) ? data : null;
+    if (!isGame(data)) return null;
+    return data.phase === 'finished' ? settleFinishDrinks(data, true) : data;
   } catch {
     return null;
   }
@@ -51,8 +55,20 @@ function dice(value: number) {
     `<i class="${positions[value].includes(i + 1) ? 'pip' : ''}"></i>`).join('')}</span>`;
 }
 
-function bowl(values: number[], extra = '') {
-  return `<div class="bowl ${extra}" aria-hidden="true"><div class="dice">${values.map(dice).join('')}</div></div>`;
+function bowl(values: number[], rolling = false) {
+  return `<div class="bowl${rolling ? ' rolling' : ''}" aria-hidden="true"${rolling ? ` style="--roll-duration: ${rollDuration}ms"` : ''}><div class="dice">${values.map(dice).join('')}</div></div>`;
+}
+
+function rollPanel(heading: string, restingDice: number[], action: 'roll' | 'roll-prediction') {
+  const values = diceRoll?.values ?? restingDice;
+  const rolling = diceRoll?.phase === 'rolling';
+  const result = values.length === 2 ? `${values[0]} ＋ ${values[1]} ＝ ${values[0] + values[1]}` : `${values[0]}！`;
+  return `<div class="roll">
+    <div class="turn">${heading}</div>
+    <div class="roll-bowl">${bowl(values, rolling)}</div>
+    ${diceRoll?.phase === 'settled' ? `<div class="roll-result" role="status" aria-label="出目">${result}</div>` :
+      `<button type="button" class="primary" data-action="${action}" ${rolling ? 'disabled' : ''}>${rolling ? '転がっています…' : 'サイコロを振る'}</button>`}
+  </div>`;
 }
 
 function renderSetup() {
@@ -92,55 +108,62 @@ function board(game: Game) {
         const occupants = game.players.filter(player => player.position === index);
         return `<li class="tile ${current.position === index ? 'current' : ''} ${index === GOAL ? 'goal' : ''}" aria-label="${index === 0 ? 'スタート' : index === GOAL ? 'ゴール' : index + 'マス目'}">
           <span>${index === 0 ? '始' : index === GOAL ? '終' : index}</span>
-          <div class="occupants">${occupants.map(player => piece(player.piece)).join('')}</div>
+          <div class="occupants">${occupants.map(player => piece(player.piece, player === current ? 'active-piece' : '')).join('')}</div>
         </li>`;
       }).join('')}
     </ol>
     <ul class="standings">${game.players.map((player, index) => `<li class="${index === game.turn ? 'active' : ''}">
-      ${piece(player.piece)}<span>${safe(player.name)}</span><strong>${player.position}<small> / ${GOAL}</small></strong>
-      ${player.dice === 2 ? '<small class="bonus">次は2個</small>' : ''}
+      ${piece(player.piece)}
+      <span class="standing-name">${safe(player.name)}${player.dice === 2 ? '<small class="bonus">次は2個</small>' : ''}</span>
+      <span class="standing-stats">
+        <strong>${player.position}<small> / ${GOAL}</small></strong>
+        <span class="drink-count" title="この対局で飲んだ杯数"><span aria-hidden="true">🍺</span> ${(player.drinkUnits ?? 0) / 2}杯</span>
+      </span>
     </li>`).join('')}</ul>
   </section>`;
 }
 
 function eventPanel(game: Extract<Game, { phase: 'card' }>) {
-  const { card, target, prediction } = game.event;
+  const { card, target, parity, prediction } = game.event;
   const player = activePlayer(game);
   const following = game.players[(game.turn + 1) % game.players.length];
-  const leader = [...game.players].sort((a, b) => b.position - a.position)[0];
+  const leader = game.players[leaderIndex(game)];
   const next = `<button type="button" class="primary" data-action="pass">${safe(following.name)}に渡す</button>`;
   let instruction = '';
   let controls = next;
   let focus: Player | null = null;
   switch (card) {
-    case 'self': focus = player; instruction = '一口飲んで、次の人へ。'; break;
-    case 'double': focus = player; instruction = '今回は二口。飲んだら次の人へ。'; break;
-    case 'next': focus = following; instruction = '二人で乾杯して、一口ずつ。'; break;
-    case 'lead': focus = leader; instruction = '今の首位が一口。'; break;
-    case 'toast': instruction = 'グラスを上げて、みんなで一口。'; break;
+    case 'self': focus = player; instruction = 'グラス0.5杯を飲んで、次の人へ。'; break;
+    case 'double': focus = player; instruction = 'グラス1杯を飲んで、次の人へ。'; break;
+    case 'next': focus = following; instruction = '二人で乾杯して、0.5杯ずつ。'; break;
+    case 'lead': focus = leader; instruction = '今の首位がグラス0.5杯。'; break;
+    case 'toast': instruction = 'グラスを上げて、みんなで0.5杯ずつ。'; break;
     case 'boost': focus = player; instruction = '次の手番でダイスを2個振る。'; break;
     case 'choose':
       if (target === null) {
-        instruction = '一緒に一口飲む相手を選ぶ。';
+        instruction = '一緒に0.5杯ずつ飲む相手を選ぶ。';
         controls = `<div class="choices">${game.players.map((candidate, index) => index === game.turn ? '' :
           `<button type="button" class="secondary" data-target="${index}">${piece(candidate.piece)}${safe(candidate.name)}</button>`).join('')}</div>
           <button type="button" class="quiet skip" data-action="pass">パスして交代</button>`;
       } else {
         focus = game.players[target];
-        instruction = '指名した相手と乾杯して、一口ずつ。';
+        instruction = '指名した相手と乾杯して、0.5杯ずつ。';
       }
       break;
     case 'guess':
       if (prediction) {
-        instruction = prediction.correct ? `出目は ${prediction.die}。的中！ 2マス進む。` : `出目は ${prediction.die}。外れたので卓のみんなで一口。`;
+        instruction = prediction.correct ? `出目は ${prediction.die}。的中！ 2マス進む。` : `出目は ${prediction.die}。外れたので、みんなで0.5杯ずつ。`;
+      } else if (parity !== undefined) {
+        return rollPanel(`<h1>${parity === 1 ? '奇数' : '偶数'}と予想</h1>`, [5], 'roll-prediction');
       } else {
-        instruction = '卓で相談して選ぶ。当たれば2マス進む。外れたら全員で一口。';
+        instruction = '卓で相談して選ぶ。当たれば2マス進む。外れたら全員で0.5杯ずつ。';
         controls = `<div class="choices"><button type="button" class="secondary" data-parity="1">奇数</button><button type="button" class="secondary" data-parity="0">偶数</button></div>`;
       }
       break;
   }
   return `<div class="event" aria-live="polite">
-    <div class="card-reveal" aria-hidden="true"><img src="./assets/card.webp" alt="" width="36" height="54"><span>${cards[card].icon}</span></div>
+    ${prediction ? `<div class="prediction-die" aria-hidden="true">${dice(prediction.die)}</div>` :
+      `<div class="card-reveal" aria-hidden="true"><img src="./assets/card.webp" alt="" width="36" height="54"><span>${cards[card].icon}</span></div>`}
     <div class="roll-summary">${safe(player.name)} · ${game.rolls.join(' ＋ ')} で ${game.event.landed} マス目へ</div>
     <h1>${cards[card].title}</h1>
     ${focus ? `<div class="target">${piece(focus.piece)}<strong>${safe(focus.name)}</strong></div>` : ''}
@@ -151,28 +174,28 @@ function eventPanel(game: Extract<Game, { phase: 'card' }>) {
 
 function renderTable(game: Game) {
   const player = activePlayer(game);
-  const values = rollingDice ?? (player.dice === 2 ? [3, 5] : [5]);
   let action;
   if (game.phase === 'finished') {
     const ranking = [...game.players].sort((a, b) => b.position - a.position);
     action = `<div class="finish">
       ${piece(player.piece)}
-      <h1>${safe(player.name)}の勝ち！</h1><p>勝者に乾杯。全員で最後の一口。</p>
-      ${game.event?.prediction?.correct ? '<p>出目の予想が的中して、ゴールへ！</p>' : ''}
-      <ol class="results">${ranking.map(item => `<li>${safe(item.name)}<strong>${item.position === GOAL ? 'ゴール' : GOAL - item.position + 'マス差'}</strong></li>`).join('')}</ol>
+      <h1>${safe(player.name)}の勝ち！</h1>
+      ${game.event?.prediction?.correct ? `<p>出目は ${game.event.prediction.die}。予想が的中して、ゴールへ！</p>` : ''}
+      <p>最後に飲む量は、ゴールまでの残りマス数 × 0.5杯。</p>
+      <ol class="results">${ranking.map(item => {
+        const gap = GOAL - item.position;
+        return `<li>${safe(item.name)}<strong>${gap === 0 ? 'ゴール · 0杯' : `${gap}マス差 → ${gap / 2}杯`}</strong></li>`;
+      }).join('')}</ol>
       <button type="button" class="primary" data-action="rematch">同じメンバーでもう一局</button>
       <button type="button" class="quiet skip" data-action="setup">メンバーを変更</button>
     </div>`;
   } else if (game.phase === 'card') {
     action = eventPanel(game);
   } else {
-    action = `<div class="roll">
-      <div class="turn">${piece(player.piece)}<h1>${safe(player.name)}の番</h1></div>
-      ${bowl(values, rollingDice ? 'rolling' : '')}
-      <button type="button" class="primary" data-action="roll" ${rollingDice ? 'disabled' : ''}>${rollingDice ? '転がっています…' : 'サイコロを振る'}</button>
-    </div>`;
+    action = rollPanel(`${piece(player.piece)}<h1>${safe(player.name)}の番</h1>`,
+      player.dice === 2 ? [3, 5] : [5], 'roll');
   }
-  app.innerHTML = `<div class="table"><section class="action-panel">${action}</section>${board(game)}</div>`;
+  app.innerHTML = `<div class="table"><section class="action-panel${game.phase === 'finished' ? '' : ' playing'}">${action}</section>${board(game)}</div>`;
 }
 
 function render() {
@@ -188,6 +211,77 @@ function playSound() {
   if (muted) return;
   sound.currentTime = 0;
   sound.play().catch(() => {});
+}
+
+async function animateMove(from: number, to: number) {
+  const tiles = app.querySelectorAll<HTMLElement>('.track .tile');
+  const token = tiles[from]?.querySelector<HTMLElement>('.active-piece');
+  if (!token) return;
+  const mobile = matchMedia('(max-width: 690px)').matches;
+  let followedBoard = false;
+  token.classList.add('moving-piece');
+
+  for (let position = from + 1; position <= to; position++) {
+    const tile = tiles[position];
+    const before = token.getBoundingClientRect();
+    tiles[position - 1].classList.remove('current');
+    tile.classList.add('current');
+    tile.querySelector('.occupants')!.append(token);
+    const after = token.getBoundingClientRect();
+
+    if (mobile) {
+      const bounds = tile.getBoundingClientRect();
+      if (bounds.top < 0 || bounds.bottom > window.innerHeight) {
+        tile.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        followedBoard = true;
+      }
+    }
+
+    await token.animate([
+      { transform: `translate(${before.left - after.left}px, ${before.top - after.top}px) scale(1.15)` },
+      { transform: 'translate(0, 0) scale(1)' },
+    ], { duration: moveStepDuration, easing: 'ease-out' }).finished;
+  }
+
+  if (followedBoard) await new Promise<void>(resolve => setTimeout(resolve, 220));
+  return followedBoard;
+}
+
+function animateRoll(count: 1 | 2, resolve: (rolls: number[]) => Game, resultDuration = 0) {
+  const rolls = throwDice(count);
+  const start = game && activePlayer(game).position;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  playSound();
+  diceRoll = { values: rolls, phase: 'rolling' };
+  render();
+  const finish = async () => {
+    const next = resolve(rolls);
+    const destination = activePlayer(next).position;
+    let followedBoard = false;
+    if (start !== null && destination > start && !reducedMotion) {
+      if (diceRoll?.phase === 'rolling') {
+        diceRoll = { values: rolls, phase: 'settled' };
+        render();
+      }
+      followedBoard = (await animateMove(start, destination)) ?? false;
+    }
+    diceRoll = null;
+    save(next);
+    if (followedBoard) {
+      app.querySelector('.action-panel')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+    focusControl();
+  };
+  const duration = reducedMotion ? 0 : rollDuration;
+  setTimeout(() => {
+    if (resultDuration === 0) {
+      finish();
+      return;
+    }
+    diceRoll = { values: rolls, phase: 'settled' };
+    render();
+    setTimeout(finish, resultDuration);
+  }, duration);
 }
 
 app.addEventListener('submit', event => {
@@ -235,11 +329,10 @@ app.addEventListener('click', event => {
     app.querySelector<HTMLButtonElement>(`[data-piece="${index}"]`)?.focus();
     return;
   }
-  if (!game) return;
+  if (!game || diceRoll) return;
   if (target !== undefined) save(pickTarget(game, Number(target)));
   if (parity === '0' || parity === '1') {
-    playSound();
-    save(predict(game, parity === '1' ? 1 : 0, throwDice(1)[0]));
+    save(chooseParity(game, parity === '1' ? 1 : 0));
   }
   if (action === 'pass') save(passTurn(game));
   if (action === 'rematch') save(restartGame(game));
@@ -249,18 +342,15 @@ app.addEventListener('click', event => {
     app.querySelector('input')?.focus();
     return;
   }
-  if (action === 'roll' && !rollingDice && game.phase === 'ready') {
+  if (action === 'roll' && game.phase === 'ready') {
     const current = game;
-    const rolls = throwDice(activePlayer(current).dice);
-    playSound();
-    rollingDice = rolls;
-    render();
-    const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 640;
-    setTimeout(() => {
-      rollingDice = null;
-      save(advance(current, rolls));
-      focusControl();
-    }, duration);
+    animateRoll(activePlayer(current).dice, rolls => advance(current, rolls), rollResultDuration);
+    return;
+  }
+  if (action === 'roll-prediction' && game.phase === 'card' && game.event.card === 'guess'
+    && game.event.parity !== undefined && !game.event.prediction) {
+    const current = game;
+    animateRoll(1, ([die]) => predict(current, die));
     return;
   }
   focusControl();
