@@ -1,13 +1,21 @@
 import { GOAL, cards, isGame, startGame, activePlayer, leaderIndex, throwDice, advance, pickTarget, chooseParity, predict, passTurn, restartGame, settleFinishDrinks } from './game.ts';
 import type { Game, Player, PlayerSetup } from './game.ts';
+import diceSound from './dice_hit.mp3?inline';
 import './table.css';
 
 const appElement = document.querySelector<HTMLElement>('#app');
 const soundButton = document.querySelector<HTMLButtonElement>('#sound');
 if (!appElement || !soundButton) throw new Error('Game controls are missing.');
 const app = appElement;
-const sound = new Audio('./assets/dice_hit.mp3');
+const sound = new Audio(diceSound);
 sound.volume = 0.65;
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(error => {
+      console.warn('オフライン用のファイルを保存できませんでした。', error);
+    });
+  });
+}
 const storageKey = 'sugoroku-night-round-v1';
 const rollDuration = 900;
 const rollResultDuration = 1000;

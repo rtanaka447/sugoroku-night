@@ -4,7 +4,7 @@
     "test": "node --test",
     "dev": "vite",
     "check": "tsc --noEmit",
-    "build": "npm run check && vite build",
+    "build": "npm run check && vite build && node scripts/build-service-worker.mjs",
     "preview": "vite preview"
   },
   "repository": {
